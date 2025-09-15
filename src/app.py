@@ -1,30 +1,141 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
+import os
 
-st.write("Got lots of data? Great! Streamlit can show [dataframes](https://docs.streamlit.io/develop/api-reference/data) with hundred thousands of rows, images, sparklines – and even supports editing! ✍️")
+# Configure the page
+st.set_page_config(page_title="IP Prefix Search", page_icon="🔍", layout="wide")
 
-num_rows = st.slider("Number of rows", 1, 10000, 500)
-np.random.seed(42)
-data = []
-for i in range(num_rows):
-    data.append(
-        {
-            "Preview": f"https://picsum.photos/400/200?lock={i}",
-            "Views": np.random.randint(0, 1000),
-            "Active": np.random.choice([True, False]),
-            "Category": np.random.choice(["🤖 LLM", "📊 Data", "⚙️ Tool"]),
-            "Progress": np.random.randint(1, 100),
-        }
+# App title and description
+st.title("🔍 IP Prefix Search")
+st.markdown("Search for IP prefixes in the BGP routing data")
+
+
+# Load data function with caching for performance
+@st.cache_data
+def load_data():
+    """Load the parquet data file"""
+    data_path = "./data/2025-04-02_v4.parquet"
+    try:
+        df = pd.read_parquet(data_path)
+        return df
+    except FileNotFoundError:
+        st.error(f"Data file not found at {data_path}")
+        return None
+    except Exception as e:
+        st.error(f"Error loading data: {str(e)}")
+        return None
+
+
+# Load the data
+df = load_data()
+
+if df is not None:
+    # Display basic info about the dataset
+    st.sidebar.header("Dataset Information")
+    st.sidebar.metric("Total Records", len(df))
+    st.sidebar.metric(
+        "Unique Prefixes",
+        df.index.nunique() if "prefix" in df.columns else len(df.index),
     )
-data = pd.DataFrame(data)
 
-config = {
-    "Preview": st.column_config.ImageColumn(),
-    "Progress": st.column_config.ProgressColumn(),
-}
+    # Main search interface
+    st.header("Search for IP Prefix")
 
-if st.toggle("Enable editing"):
-    edited_data = st.data_editor(data, column_config=config, use_container_width=True)
+    # Search input
+    search_prefix = st.text_input(
+        "Enter IP prefix to search:",
+        placeholder="e.g., 192.168.1.0/24 or 6.96.0.0/12",
+        help="Enter a complete IP prefix (e.g., 192.168.1.0/24)",
+    )
+
+    # Search options
+    col1, col2 = st.columns([1, 3])
+    with col1:
+        exact_match = st.checkbox("Exact match only", value=True)
+
+    if search_prefix:
+        # Perform search
+        if exact_match:
+            # Exact match search
+            if "prefix" in df.columns:
+                results = df[df["prefix"] == search_prefix]
+            else:
+                # If prefix is the index
+                try:
+                    results = df.loc[df.index == search_prefix]
+                except:
+                    results = df[
+                        df.index.str.contains(search_prefix, case=False, na=False)
+                    ]
+        else:
+            # Partial match search
+            if "prefix" in df.columns:
+                results = df[
+                    df["prefix"].str.contains(search_prefix, case=False, na=False)
+                ]
+            else:
+                # If prefix is the index
+                results = df[df.index.str.contains(search_prefix, case=False, na=False)]
+
+        # Display results
+        if len(results) > 0:
+            st.success(f"Found {len(results)} matching record(s)")
+
+            # Display results in a nice format
+            st.subheader("Search Results")
+            st.dataframe(results, use_container_width=True, hide_index=False)
+
+            # Show additional statistics if multiple results
+            if len(results) > 1:
+                st.subheader("Results Summary")
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    if "rpki_status" in results.columns:
+                        rpki_counts = results["rpki_status"].value_counts()
+                        st.write("**RPKI Status Distribution:**")
+                        for status, count in rpki_counts.items():
+                            st.write(f"- {status}: {count}")
+
+                with col2:
+                    if "country_id" in results.columns:
+                        country_counts = results["country_id"].value_counts()
+                        st.write("**Country Distribution:**")
+                        for country, count in country_counts.head(5).items():
+                            st.write(f"- {country}: {count}")
+
+                with col3:
+                    if "originasn_id" in results.columns:
+                        asn_counts = results["originasn_id"].nunique()
+                        st.metric("Unique ASNs", asn_counts)
+        else:
+            st.warning(f"No results found for prefix: {search_prefix}")
+            st.info("Try using partial match or check your prefix format")
+
+    # Show sample data
+    with st.expander("View Sample Data", expanded=False):
+        st.subheader("Sample Records")
+        sample_size = min(10, len(df))
+        st.dataframe(df.head(sample_size), use_container_width=True)
+
+        st.subheader("Dataset Schema")
+        schema_info = []
+        for col in df.columns:
+            dtype = str(df[col].dtype)
+            null_count = df[col].isnull().sum()
+            schema_info.append(
+                {
+                    "Column": col,
+                    "Data Type": dtype,
+                    "Null Values": null_count,
+                    "Sample Value": str(df[col].iloc[0]) if len(df) > 0 else "N/A",
+                }
+            )
+
+        schema_df = pd.DataFrame(schema_info)
+        st.dataframe(schema_df, use_container_width=True, hide_index=True)
+
 else:
-    st.dataframe(data, column_config=config, use_container_width=True)
+    st.error(
+        "Unable to load data. Please check if the data file exists at './data/2025-04-02_v4.parquet'"
+    )
