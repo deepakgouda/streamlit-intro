@@ -28,15 +28,15 @@ def load_data():
 
 # Load the data
 df = load_data()
+assert df is not None
+df["af"] = df.index.map(lambda x: 4 if "." in x else 6)
 
 if df is not None:
     # Display basic info about the dataset
     st.sidebar.header("Dataset Information")
     st.sidebar.metric("Total Records", len(df))
-    st.sidebar.metric(
-        "Unique Prefixes",
-        df.index.nunique() if "prefix" in df.columns else len(df.index),
-    )
+    st.sidebar.metric("Unique IPv4 Prefixes", df[df.af == 4].index.nunique())
+    st.sidebar.metric("Unique IPv6 Prefixes", df[df.af == 6].index.nunique())
 
     # Main search interface
     st.header("Search for IP Prefix")
@@ -44,8 +44,8 @@ if df is not None:
     # Search input
     search_prefix = st.text_input(
         "Enter IP prefix to search:",
-        placeholder="e.g., 192.168.1.0/24 or 6.96.0.0/12",
-        help="Enter a complete IP prefix (e.g., 192.168.1.0/24)",
+        placeholder="e.g., 1.1.1.0/24 or 6.96.0.0/12",
+        help="Enter a complete IP prefix (e.g., 1.1.1.0/24)",
     )
 
     # Search options
